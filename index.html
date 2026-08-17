@@ -86,6 +86,8 @@
       <button onclick="exportSettings()" class="px-2.5 py-1 rounded-md text-slate-600 dark:text-slate-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors">导出设置</button>
       <span class="text-slate-300 dark:text-slate-600">·</span>
       <button onclick="document.getElementById('importFile').click()" class="px-2.5 py-1 rounded-md text-slate-600 dark:text-slate-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors">导入设置</button>
+      <span class="text-slate-300 dark:text-slate-600">·</span>
+      <button onclick="openSyncModal()" class="px-2.5 py-1 rounded-md text-slate-600 dark:text-slate-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-indigo-500 dark:hover:text-indigo-300 transition-colors">云端同步</button>
       <input id="importFile" type="file" accept="application/json,.json" class="hidden" />
     </div>
     <p id="emptyState" class="hidden mt-2 text-amber-600 dark:text-amber-400">没有匹配的网站，换个关键词试试。</p>
@@ -124,6 +126,29 @@
         <button onclick="closeCatModal()" class="px-4 py-2 rounded-lg bg-black/10 dark:bg-white/10 text-slate-800 dark:text-slate-200 hover:bg-black/20 dark:hover:bg-white/20">取消</button>
         <button onclick="saveCat()" class="px-4 py-2 rounded-lg bg-indigo-500 text-slate-900 dark:text-white hover:bg-indigo-400">保存</button>
       </div>
+    </div>
+  </div>
+
+  <!-- 云端同步 配置弹窗 -->
+  <div id="syncModal" class="fixed inset-0 z-50 hidden">
+    <div class="absolute inset-0 bg-black/60" onclick="closeSyncModal()"></div>
+    <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[92%] max-w-md rounded-2xl bg-white dark:bg-[#11182b] border border-slate-200 dark:border-white/10 p-5 shadow-2xl">
+      <h3 class="text-lg font-bold text-slate-900 dark:text-white mb-1">云端同步设置</h3>
+      <p class="text-xs text-slate-500 dark:text-slate-500 mb-4">把设置存到 GitHub Gist，换电脑自动同步。Token 只保存在本机浏览器，不会写入网页源码。</p>
+      <label class="block text-sm text-slate-600 dark:text-slate-400 mb-1">Gist ID</label>
+      <input id="syncGist" class="w-full mb-3 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200 dark:border-white/10 px-3 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500 dark:focus:border-indigo-400" placeholder="gist 地址里的那串 ID" />
+      <label class="block text-sm text-slate-600 dark:text-slate-400 mb-1">GitHub Token（仅该 Gist 读写权限）</label>
+      <input id="syncToken" type="password" class="w-full mb-3 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200 dark:border-white/10 px-3 py-2 text-slate-900 dark:text-white outline-none focus:border-indigo-500 dark:focus:border-indigo-400" placeholder="ghp_..." />
+      <label class="flex items-center gap-2 mb-2 text-sm text-slate-700 dark:text-slate-300">
+        <input type="checkbox" id="syncEnabled" class="accent-indigo-600" /> 启用自动同步
+      </label>
+      <div id="syncStatus" class="mt-1 mb-3 text-xs text-slate-500"></div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeSyncModal()" class="px-4 py-2 rounded-lg bg-black/10 dark:bg-white/10 text-slate-800 dark:text-slate-200 hover:bg-black/20 dark:hover:bg-white/20">关闭</button>
+        <button onclick="pullFromCloud()" class="px-4 py-2 rounded-lg bg-black/10 dark:bg-white/10 text-slate-800 dark:text-slate-200 hover:bg-black/20 dark:hover:bg-white/20">立即拉取</button>
+        <button onclick="saveSyncCfg()" class="px-4 py-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 text-white hover:bg-indigo-500 dark:hover:bg-indigo-400">保存</button>
+      </div>
+      <p class="mt-3 text-[11px] leading-relaxed text-slate-400 dark:text-slate-600">获取方式：① github.com → 右上 + → New gist，文件名填 settings.json、内容填 {} → Create；② 复制地址栏的 Gist ID。③ Token：Settings → Developer settings → Fine-grained tokens → 权限选该 Gist 读写 → 复制。</p>
     </div>
   </div>
 
@@ -255,7 +280,7 @@
       } catch(e){}
       return JSON.parse(JSON.stringify(categories));
     }
-    function saveData(){ localStorage.setItem(STORE_KEY, JSON.stringify(DATA)); }
+    function saveData(){ localStorage.setItem(STORE_KEY, JSON.stringify(DATA)); schedulePush(); }
     function uid(){ return 's' + Math.random().toString(36).slice(2, 9); }
 
     let DATA = loadData();
@@ -431,6 +456,7 @@
       if(arr.length > 60) arr = arr.slice(0, 60);
       saveRecent(arr);
       renderRecent();
+      schedulePush();
     }
     function renderRecent(){
       const sec = document.getElementById('recent');
@@ -462,6 +488,107 @@
       renderRecent();
     }
 
+    // —— 云端同步（GitHub Gist，Token 仅存本机 localStorage）——
+    const SYNC_GIST_KEY = 'nav-sync-gist';
+    const SYNC_TOKEN_KEY = 'nav-sync-token';
+    const SYNC_EN_KEY = 'nav-sync-enabled';
+    let SYNC_READY = false;   // 初始化完成前不触发 push，避免误覆盖云端
+    let syncing = false;      // 拉取/恢复期间不回写，避免循环
+    function syncCfg(){
+      return {
+        enabled: localStorage.getItem(SYNC_EN_KEY) === '1',
+        gist: localStorage.getItem(SYNC_GIST_KEY) || '',
+        token: localStorage.getItem(SYNC_TOKEN_KEY) || '',
+      };
+    }
+    function syncStatus(msg, isErr){
+      const el = document.getElementById('syncStatus');
+      if(!el) return;
+      el.textContent = msg || '';
+      el.className = 'mt-1 mb-3 text-xs ' + (isErr ? 'text-rose-400' : 'text-emerald-400');
+    }
+    function schedulePush(){
+      if(!SYNC_READY || syncing) return;
+      const c = syncCfg();
+      if(!c.enabled || !c.gist || !c.token) return;
+      clearTimeout(schedulePush._t);
+      schedulePush._t = setTimeout(pushRemote, 1500);
+    }
+    async function pushRemote(){
+      const c = syncCfg();
+      if(!c.gist || !c.token) return;
+      const payload = {
+        sites: localStorage.getItem(STORE_KEY),
+        collapsed: localStorage.getItem('nav-collapsed'),
+        theme: localStorage.getItem('nav-theme'),
+        recent: localStorage.getItem(RECENT_KEY),
+      };
+      try {
+        const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(c.gist), {
+          method: 'PATCH',
+          headers: { 'Authorization': 'token ' + c.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ files: { 'settings.json': { content: JSON.stringify(payload) } } }),
+        });
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        syncStatus('已同步 ✓');
+      } catch(e){ syncStatus('同步失败：' + (e.message || e), true); }
+    }
+    async function loadRemote(){
+      const c = syncCfg();
+      if(!c.gist || !c.token) return;
+      syncing = true;
+      try {
+        const r = await fetch('https://api.github.com/gists/' + encodeURIComponent(c.gist), {
+          headers: { 'Authorization': 'token ' + c.token },
+        });
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        const content = j.files && j.files['settings.json'] && j.files['settings.json'].content;
+        if(!content) return;
+        const d = JSON.parse(content);
+        if(d.sites) localStorage.setItem(STORE_KEY, d.sites);
+        if(d.collapsed) localStorage.setItem('nav-collapsed', d.collapsed);
+        if(d.theme) localStorage.setItem('nav-theme', d.theme);
+        if(d.recent) localStorage.setItem(RECENT_KEY, d.recent);
+        DATA = loadData();
+        DATA.forEach(c2 => c2.sites.forEach(s => { if(!s._id) s._id = uid(); }));
+        collapsed = new Set(JSON.parse(localStorage.getItem('nav-collapsed') || '[]'));
+        applyTheme(localStorage.getItem('nav-theme') || 'dark');
+        renderAll();
+        syncStatus('已从云端恢复 ✓');
+      } catch(e){ syncStatus('拉取失败：' + (e.message || e), true); }
+      finally { syncing = false; }
+    }
+    function openSyncModal(){
+      const c = syncCfg();
+      document.getElementById('syncGist').value = c.gist;
+      document.getElementById('syncToken').value = c.token;
+      document.getElementById('syncEnabled').checked = c.enabled;
+      syncStatus('');
+      document.getElementById('syncModal').classList.remove('hidden');
+    }
+    function closeSyncModal(){ document.getElementById('syncModal').classList.add('hidden'); }
+    function saveSyncCfg(){
+      localStorage.setItem(SYNC_GIST_KEY, (document.getElementById('syncGist').value || '').trim());
+      localStorage.setItem(SYNC_TOKEN_KEY, (document.getElementById('syncToken').value || '').trim());
+      localStorage.setItem(SYNC_EN_KEY, document.getElementById('syncEnabled').checked ? '1' : '0');
+      const c = syncCfg();
+      if(c.enabled && c.gist && c.token){
+        SYNC_READY = true;
+        loadRemote();
+        syncStatus('已保存并拉取云端设置 ✓');
+      } else {
+        syncStatus('已保存（同步未启用）');
+      }
+      setTimeout(closeSyncModal, 900);
+    }
+    function pullFromCloud(){
+      const c = syncCfg();
+      if(!c.gist || !c.token){ syncStatus('请先填写 Gist ID 和 Token', true); return; }
+      SYNC_READY = true;
+      loadRemote();
+    }
+
     // 卡片点击 = 记录访问（编辑/删除按钮已 stopPropagation，不会误记）
     content.addEventListener('click', e => {
       const card = e.target.closest('.card');
@@ -472,6 +599,7 @@
     document.getElementById('clearRecent').addEventListener('click', () => {
       saveRecent([]);
       renderRecent();
+      schedulePush();
     });
 
     function toggleCat(id, chev){
@@ -482,6 +610,7 @@
       if(chev) chev.classList.toggle('-rotate-90', willHide);
       if(willHide) collapsed.add(id); else collapsed.delete(id);
       localStorage.setItem('nav-collapsed', JSON.stringify([...collapsed]));
+      schedulePush();
     }
 
     // 编辑 / 添加 弹窗
@@ -624,6 +753,7 @@
       document.documentElement.classList.toggle('dark', dark);
       toggle.innerHTML = dark ? ICONS.sun : ICONS.moon;
       localStorage.setItem('nav-theme', mode);
+      schedulePush();
     }
     toggle.addEventListener('click', () => {
       const cur = localStorage.getItem('nav-theme') || 'dark';
@@ -662,6 +792,7 @@
           collapsed = new Set(JSON.parse(localStorage.getItem('nav-collapsed') || '[]'));
           applyTheme(localStorage.getItem('nav-theme') || 'dark');
           renderAll();
+          schedulePush();
         } catch(e){ alert('导入失败：文件格式不正确'); }
         importFile.value = '';
       };
@@ -669,6 +800,8 @@
     });
 
     renderAll();
+    SYNC_READY = true;
+    (function(){ const sc = syncCfg(); if(sc.enabled && sc.gist && sc.token) loadRemote(); })();
   </script>
 </body>
 </html>
