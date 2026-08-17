@@ -148,7 +148,7 @@
         <button onclick="pullFromCloud()" class="px-4 py-2 rounded-lg bg-black/10 dark:bg-white/10 text-slate-800 dark:text-slate-200 hover:bg-black/20 dark:hover:bg-white/20">立即拉取</button>
         <button onclick="saveSyncCfg()" class="px-4 py-2 rounded-lg bg-indigo-600 dark:bg-indigo-500 text-white hover:bg-indigo-500 dark:hover:bg-indigo-400">保存</button>
       </div>
-      <p class="mt-3 text-[11px] leading-relaxed text-slate-400 dark:text-slate-600">获取方式：① github.com → 右上 + → New gist，文件名填 settings.json、内容填 {} → Create；② 复制地址栏的 Gist ID。③ Token：Settings → Developer settings → Fine-grained tokens → 权限选该 Gist 读写 → 复制。</p>
+      <p class="mt-3 text-[11px] leading-relaxed text-slate-400 dark:text-slate-600">获取方式：① github.com → 右上 + → New gist，文件名填 settings.json、内容填 {} → Create secret gist；② 复制地址栏 gist.github.com/你/【GIST_ID】 里的 GIST_ID。③ Token：Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate → 勾 gist 权限 → 复制（注意：fine-grained token 不支持 gist）。</p>
     </div>
   </div>
 
